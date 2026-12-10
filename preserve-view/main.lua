@@ -198,6 +198,60 @@ end
 local PAGE_GAP = 15
 local EDGE_PAD = 10
 
+-- Extra space around the pages (Edit > Preferences > Drawing Area): "Add additional vertical /
+-- horizontal space" and "Unlimited scrolling" move every page, so they are read from Xournal++'s
+-- settings.xml (saved when the Preferences dialog closes) and added as Layout::layoutPages does
+-- in Xournal++ 1.3.x (src/core/gui/Layout.cpp). Read at most once a second. nil = no file.
+local spaceCache = nil
+local function xoppSettingsXml()
+    local o = rawget(_G, "XOURNALPP_SETTINGS_XML")
+    if type(o) == "string" then return o end
+    local dir
+    pcall(function()
+        local ok, lgo = pcall(require, "LuaGObject")
+        if not ok then ok, lgo = pcall(require, "lgi") end
+        if ok then dir = lgo.require("GLib").get_user_config_dir() end
+    end)
+    if type(dir) ~= "string" or dir == "" then
+        dir = os.getenv("LOCALAPPDATA") or os.getenv("XDG_CONFIG_HOME")
+              or ((os.getenv("HOME") or ".") .. "/.config")
+    end
+    local sep = package.config:sub(1, 1)
+    return dir .. sep .. "xournalpp" .. sep .. "settings.xml"
+end
+local function drawingSpace()
+    local now = os.time()
+    -- (no cache when a test names the file: it rewrites it within the same second)
+    if spaceCache and spaceCache.at == now and not rawget(_G, "XOURNALPP_SETTINGS_XML") then return spaceCache.v end
+    local v = nil
+    local f = io.open(xoppSettingsXml(), "r")
+    if f then
+        local txt = f:read("a") or ""
+        f:close()
+        local function get(name) return txt:match('<property name="' .. name .. '" value="([^"]*)"') end
+        local function num(name) return math.max(0, tonumber(get(name)) or 0) end
+        v = {unlimited = get("unlimitedScrolling") == "true",
+             vert = get("addVerticalSpace") == "true", horiz = get("addHorizontalSpace") == "true",
+             above = num("addVerticalSpaceAmountAbove"), below = num("addVerticalSpaceAmountBelow"),
+             left = num("addHorizontalSpaceAmountLeft"), right = num("addHorizontalSpaceAmountRight")}
+    end
+    spaceCache = {at = now, v = v}
+    return v
+end
+
+-- Extra pixels above / below the pages now: top, bottom, and the border before the first page
+-- (Unlimited scrolling: the view height, cut for the size, rounded up for the border). vh = view height.
+local function vExtra(vh)
+    local sp = drawingSpace()
+    if sp and sp.unlimited then
+        if type(vh) ~= "number" then return 0, 0, 0 end
+        return math.floor(vh), math.floor(vh), math.ceil(vh)
+    elseif sp and sp.vert then
+        return sp.above, sp.below, sp.above
+    end
+    return 0, 0, 0
+end
+
 -- Diagnostic menu entry, off by default to keep the menu clean.
 local DEBUG = false
 
@@ -321,8 +375,10 @@ local function pixelsPerPoint(doc, zoom)
             total = total + h
         end
         local okU, upper = pcall(function() return sw:get_vadjustment():get_upper() end)
+        local okP, vh = pcall(function() return sw:get_vadjustment():get_page_size() end)
         if total and total > 0 and okU and type(upper) == "number" then
-            exact = (upper - 2 * EDGE_PAD - (count - 1) * PAGE_GAP) / total
+            local top, bottom = vExtra(okP and vh or nil)        -- 2.8.2: extra space
+            exact = (upper - 2 * EDGE_PAD - top - bottom - (count - 1) * PAGE_GAP) / total
             if not (exact > 0) then exact = nil end
         end
     end
@@ -343,7 +399,22 @@ local pageMap = nil         -- {tops = {page top in px, ...}, zoom = zoom}
 local function buildPageMap(doc, zoom, scale)
     scale = scale or pixelsPerPoint(doc, zoom)
     if not scale then pageMap = nil return end
-    local tops, top = {}, EDGE_PAD
+    -- 2.8.2: extra space above the pages. Xournal++ puts the first page after
+    -- max(padding + space above, half the room the scroll area has beyond its minimum height).
+    local sp, sw = scrollPos(), findScrolled()
+    local vh = type(sp) == "table" and sp["height"] or nil
+    local extraT, extraB, t0 = vExtra(vh)
+    local top = EDGE_PAD
+    if extraT + extraB > 0 then
+        top = EDGE_PAD + t0
+        local okU, upper = pcall(function() return sw:get_vadjustment():get_upper() end)
+        if sw and okU and type(upper) == "number" then
+            local minH = 2 * EDGE_PAD + extraT + extraB + (#doc["pages"] - 1) * PAGE_GAP
+            for _, pg in ipairs(doc["pages"]) do minH = minH + (tonumber(pg["pageHeight"]) or 0) * scale end
+            top = math.max(top, math.floor((math.floor(upper) - math.floor(minH)) / 2))
+        end
+    end
+    local tops = {}
     for i, pg in ipairs(doc["pages"]) do
         tops[i] = top
         top = top + (tonumber(pg["pageHeight"]) or 0) * scale + PAGE_GAP
@@ -1061,5 +1132,5 @@ if rawget(_G, "PRESERVE_VIEW_TEST") then
     PRESERVE_VIEW_INTERNALS = {CFG = CFG, H = H, validKey = validKey, loadSettings = loadSettings,
                                saveSettings = saveSettings, panel = function() return panel end,
                                carryOn = function() return carryOn end, carryStats = function() return carryStats end,
-                               carryInk = carryInk}
+                               carryInk = carryInk, pageText = pageText}
 end

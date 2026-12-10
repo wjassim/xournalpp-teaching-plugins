@@ -1,5 +1,14 @@
 # preserve-view changelog
 
+## 2.8.2 (2026-12-10)
+- **Extra space around the pages:** with "Add additional vertical space", "Add additional horizontal space"
+  or "Unlimited scrolling" ticked (Edit > Preferences > Drawing Area), the Page step window worked out the
+  page positions as if there were no extra space, so Next / Previous drifted away from the top of the page
+  (worse on later pages) and the page number could be wrong near a page edge. It now reads these settings
+  from Xournal++'s `settings.xml` and places the pages the way Xournal++ 1.3.x does. A change in
+  Preferences counts as soon as you press OK. Thanks to the people who reported it on the Xournal++ forum
+  (discussion #7957).
+
 ## 2.8.1 (2026-11-20)
 - Fix: carried ink did not show on the next page. Xournal++ kept it in the page but did not draw it until
   the page was redrawn; the plugin now asks for the redraw (`app.refreshPage`) after a carry.

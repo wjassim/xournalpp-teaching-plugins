@@ -1,5 +1,12 @@
 # snapshot changelog
 
+## 0.12 (2026-12-10)
+- **Extra space around the pages:** with "Add additional vertical space", "Add additional horizontal space"
+  or "Unlimited scrolling" ticked (Edit > Preferences > Drawing Area), the plugin worked out the page
+  positions as if there were no extra space, so the copy was pasted in the wrong place (lower or higher than the drag, worse on later pages). It now reads these settings from Xournal++'s
+  `settings.xml` and places the pages the way Xournal++ 1.3.x does. A change in Preferences counts as soon
+  as you press OK. Thanks to the people who reported it on the Xournal++ forum (discussion #7957).
+
 ## 0.11 (2026-11-21)
 - **Lit on the dock:** while snapshot waits for your drag (from the press of the button until the copy is
   made, or until you stop it) it publishes `XOPP_SNAPSHOT_ON` = 1, so tool-dock 0.8.2 lights its camera

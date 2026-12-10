@@ -60,7 +60,24 @@ where s = screen pixels per page point. s is not `app.getZoom()`: that is the zo
     2 * 10 + (pages - 1) * 15 + (sum of all page heights) * s
 
 The 15 px gaps don't scale with the zoom, so a plain "scroll times zoom ratio" lands pages away in a long
-PDF. If a new Xournal++ build changes the layout, positions go wrong, so:
+PDF.
+
+Extra space (Edit > Preferences > Drawing Area; autozoom 0.18, snapshot 0.12). "Add additional vertical /
+horizontal space" (amounts above / below / left / right) and "Unlimited scrolling" (one view height / width
+on each side) change this layout (`Layout::recalculate_int` and `Layout::layoutPages`, Xournal++ 1.3.8).
+No Lua call gives them, so `drawingSpace()` reads Xournal++'s `settings.xml` (GLib user config folder +
+`xournalpp`; saved when the Preferences dialog closes; `XOURNALPP_SETTINGS_XML` overrides the path in the
+mock tests). With extra space:
+
+    scroll height  = 2 * 10 + above + below + (pages - 1) * 15 + (sum of page heights) * s
+    first page top = max(10 + above, floor((scroll height - minimum height) / 2))
+    page left      = floor(max(10 + left, floor((scroll width - minimum width) / 2)) + 7.5
+                           + (widest page - this page) * s / 2)
+
+Unlimited scrolling uses the view size cut to whole pixels for the scroll size and rounded up for the
+first page's border. preserve-view does not read these settings yet: its scale check falls back to the DPI
+estimate when the extra space is more than 3 % of the document, and its page number can be off near a page
+boundary. If a new Xournal++ build changes the layout, positions go wrong, so:
 
 - preserve-view has *Check Page Step* (Ctrl+Alt+F10), which compares the computed step with a real one.
 - autozoom and snapshot compare the scale read from the scroll area with zoom x screen DPI / 72 on every

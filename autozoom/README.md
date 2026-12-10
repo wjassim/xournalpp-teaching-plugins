@@ -7,7 +7,7 @@ Xournal++'s own zoom, so the PDF is redrawn at the new size and the page stays s
 
 Hold the pen still and it zooms in. Write, and it follows you. Move away, and it zooms back out.
 
-Version 0.16.1. Needs Xournal++ 1.3.8 or newer (stable or nightly). What changed in each version:
+Version 0.18. Needs Xournal++ 1.3.8 or newer (stable or nightly). What changed in each version:
 [CHANGELOG.md](CHANGELOG.md).
 
 ## Keys (also in the Plugin menu)
@@ -90,7 +90,8 @@ Both "Zoom in" ticks off = manual only (Ctrl+Alt+F6).
 - If something looks wrong, the log is in `%TEMP%\autozoom.log`.
 - Every time a zoom starts, the plugin checks that it still understands Xournal++'s page layout. If a new
   Xournal++ version changes it, the panel says "layout check failed, see the log".
-- Pages side by side, horizontal layout and "add vertical space" don't fit the plugin's page model. It still
-  works there, but the spot under the pen can move a little when it zooms.
+- Pages side by side and horizontal layout don't fit the plugin's page model. It still works there, but the
+  spot under the pen can move a little when it zooms. "Add additional vertical / horizontal space" and
+  "Unlimited scrolling" (Edit > Preferences > Drawing Area) are fine since 0.18.
 - I haven't checked yet what happens if you close Xournal++ while auto zoom is on or the panel is open. That's
   why both start-up ticks are off by default.

@@ -13,7 +13,7 @@ Go to the next page and stay in the same spot, at the same zoom.
 It can also take your writing with you (**carry ink**, see below): what you wrote on this page shows up
 on the next page at the same place, so you can keep working while the next step appears.
 
-Version 2.8.1. Needs Xournal++ 1.3.8 or newer (stable or nightly). What changed in each version:
+Version 2.8.2. Needs Xournal++ 1.3.8 or newer (stable or nightly). What changed in each version:
 [CHANGELOG.md](CHANGELOG.md).
 
 ## Keys (also in the Plugin menu)

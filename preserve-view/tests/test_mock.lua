@@ -4,6 +4,20 @@
 local dir = (os.getenv("LOCALAPPDATA") or ""):gsub(string.char(92), "/") .."/xournalpp/plugins/preserve-view/"
 local fails, checks = 0, 0
 PRESERVE_VIEW_SETTINGS_FILE = (os.getenv("TEMP") or ".") .. "/preserve_view_test_settings.txt"
+-- Xournal++'s settings.xml with the Drawing Area settings of each run (2.8.2)
+XOURNALPP_SETTINGS_XML = (os.getenv("TEMP") or ".") .. "/preserve_view_test_xournalpp_settings.xml"
+local function writeXml(ex)
+    local f = io.open(XOURNALPP_SETTINGS_XML, "w")
+    local function prop(k, v) f:write('  <property name="' .. k .. '" value="' .. tostring(v) .. '"/>\n') end
+    prop("unlimitedScrolling", ex.unlimited and "true" or "false")
+    prop("addVerticalSpace", ex.t and "true" or "false")
+    prop("addVerticalSpaceAmountAbove", ex.t or 150)
+    prop("addVerticalSpaceAmountBelow", ex.b or 150)
+    prop("addHorizontalSpace", ex.l and "true" or "false")
+    prop("addHorizontalSpaceAmountLeft", ex.l or 150)
+    prop("addHorizontalSpaceAmountRight", ex.r or 150)
+    f:close()
+end
 local function check(cond, msg)
     checks = checks + 1
     if not cond then fails = fails + 1; print("FAIL: " .. msg) end
@@ -11,12 +25,17 @@ end
 
 -- zoom = screen pixels per page point. The plugin only sees zoom / K100 (app.getZoom) and
 -- either the scroll area height (mock GTK) or the rounded DPI.
-local function run(zoom, heights, wholePixels, gtk, K100)
+local function run(zoom, heights, wholePixels, gtk, K100, ex)
+    ex = ex or {}
+    writeXml(ex)
     local N, VIEW, PAD, gapPx = #heights, 1080, 10, 15
+    -- extra space above / below (Unlimited scrolling: one view height each side)
+    local exT, exB = ex.t or 0, ex.b or 0
+    if ex.unlimited then exT, exB = VIEW, VIEW end
     local cum = {0}
     for i = 1, N do cum[i + 1] = cum[i] + heights[i] end
-    local function top(n) return math.floor(cum[n] * zoom) + (n - 1) * gapPx + PAD end
-    local total = top(N) + math.ceil(heights[N] * zoom) + PAD
+    local function top(n) return math.floor(cum[n] * zoom) + (n - 1) * gapPx + PAD + exT end
+    local total = top(N) + math.ceil(heights[N] * zoom) + PAD + exB
     local y, dialogs, pageJumps = 0, {}, 0
     local function setY(v)
         if wholePixels then v = math.floor(v + 0.5) end
@@ -54,7 +73,8 @@ local function run(zoom, heights, wholePixels, gtk, K100)
     local function widget(name, kids)
         return {get_name = function() return name end, get_children = function() return kids or {} end,
                 get_visible = function() return true end, kind = name, isBox = kids ~= nil,
-                get_vadjustment = function() return {get_upper = function() return math.max(total, VIEW) end} end}
+                get_vadjustment = function() return {get_upper = function() return math.max(total, VIEW) end,
+                                                     get_page_size = function() return VIEW end} end}
     end
     local win = widget("win", {widget("box", {widget("side"), widget("scrolled", {widget("GtkXournal")})})})
     package.loaded["LuaGObject"] = gtk and {require = function() return {
@@ -62,8 +82,21 @@ local function run(zoom, heights, wholePixels, gtk, K100)
         ScrolledWindow = {is_type_of = function(_, w) return w.kind == "scrolled" end},
         Container = {is_type_of = function(_, w) return w.isBox end}} end} or nil
     package.preload["LuaGObject"] = (not gtk) and function() error("no GTK in this test") end or nil
+    PRESERVE_VIEW_TEST = true
     dofile(dir .. "main.lua")
-    local tag = string.format("zoom %.4f whole=%s gtk=%s K100=%.4f", zoom, tostring(wholePixels), tostring(gtk), K100)
+    PRESERVE_VIEW_INTERNALS.pageText(true)      -- builds the page map, as the window does
+    local tag = string.format("zoom %.4f whole=%s gtk=%s K100=%.4f extra %s", zoom, tostring(wholePixels), tostring(gtk), K100,
+                              ex.unlimited and "unlimited" or (exT .. "/" .. exB))
+    do  -- 2.8.2: the window's page number with extra space (page map)
+        local okPN = true
+        for _, n in ipairs({1, 2, 7, 20, N}) do
+            setY(top(n) + 40)
+            local cur = current()
+            local label = PRESERVE_VIEW_INTERNALS.pageText(false)
+            if label and not label:find("Page " .. cur .. " /", 1, true) then okPN = false end
+        end
+        check(okPN, tag .. " page number")
+    end
 
     pageJumps = 0
     local offset = 137
@@ -106,7 +139,7 @@ local function run(zoom, heights, wholePixels, gtk, K100)
         check(#dialogs == n0 + 1 and dialogs[#dialogs]:find(want, 1, true) ~= nil, tag .. " step check: " .. tostring(dialogs[#dialogs]))
         check(math.abs(y - y0) <= 1.0, tag .. " step check restores view")
     end
-    local allowed = {app = 1, nextPageKeepView = 1, previousPageKeepView = 1, nudgeDown = 1, nudgeUp = 1,
+    local allowed = {app = 1, PRESERVE_VIEW_TEST = 1, PRESERVE_VIEW_INTERNALS = 1, nextPageKeepView = 1, previousPageKeepView = 1, nudgeDown = 1, nudgeUp = 1,
                      recalibrate = 1, debugShowScrollPos = 1, initUi = 1,
                      preserveViewPanel = 1, carryInkToggle = 1, clearPageInk = 1}
     do  -- nudge uses the step from the settings
@@ -131,4 +164,12 @@ for _, z in ipairs({1.0, 2.3137, 2.26667, 3.71, 0.61}) do
         run(z, same, whole, false, 96 / 72)
     end
 end
+-- 2.8.2: "Add additional vertical space" and "Unlimited scrolling" (Edit > Preferences > Drawing Area)
+for _, ex in ipairs({{t = 150, b = 150}, {t = 400, b = 0}, {unlimited = true}, {l = 300, r = 100}}) do
+    for _, z in ipairs({1.0, 2.3137, 0.61}) do
+        run(z, same, true, true, 1.3379, ex)
+        if z > 2 then run(z, mixed, true, true, 1.3379, ex) end   -- as above
+    end
+end
+os.remove(XOURNALPP_SETTINGS_XML)
 print(string.format("%d checks, %d failed", checks, fails))

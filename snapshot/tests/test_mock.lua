@@ -5,6 +5,8 @@ local TEMP = os.getenv("TEMP") or "."
 SNAPSHOT_TEST = true
 SNAPSHOT_SETTINGS_FILE = TEMP .. "\\snapshot_mock_settings.txt"
 SNAPSHOT_LOG_FILE = TEMP .. "\\snapshot_test.log"
+XOURNALPP_SETTINGS_XML = (os.getenv("TEMP") or ".") .. "\\snapshot_mock_xournalpp_settings.xml"   -- no file = no extra space
+os.remove(XOURNALPP_SETTINGS_XML)
 os.remove(SNAPSHOT_SETTINGS_FILE)
 
 local out, fails = {}, 0
@@ -223,6 +225,44 @@ check("document fits in the view: page 2 found", d and d.i == 2 and math.abs(d.y
       d and (d.i .. " " .. d.y))
 check("document fits in the view: no layout warning", I.scaleLooksRight(d and d.s or 0) == true)
 app.getZoom, app.getDisplayDpi, I.H.scrollRange = nil, nil, oldRange
+
+-- 0.12: extra space around the pages (Edit > Preferences > Drawing Area), read from Xournal++'s
+-- settings.xml and placed as Layout.cpp of Xournal++ 1.3.x does. Same 2 pages, 2 px per point.
+local function drawingArea(p)
+    local f = io.open(XOURNALPP_SETTINGS_XML, "w")
+    for k, v in pairs(p) do f:write('  <property name="' .. k .. '" value="' .. tostring(v) .. '"/>\n') end
+    f:close()
+end
+for _, c in ipairs({
+    -- 150 above, 150 below: scroll area 20 + 300 + 2160 + 15, first page 10 + 150 down
+    {name = "extra vertical space", xml = {addVerticalSpace = "true", addVerticalSpaceAmountAbove = 150,
+     addVerticalSpaceAmountBelow = 150}, range = {2495, 2175, 1224, 2175}, top = 160, left = 127.5},
+    -- 300 left, 100 right: scroll area 20 + 400 + 1920 = 2340 wide, page at 10 + 300 + 7.5, cut to 317
+    {name = "extra horizontal space", xml = {addHorizontalSpace = "true", addHorizontalSpaceAmountLeft = 300,
+     addHorizontalSpaceAmountRight = 100}, range = {2195, 2340, 1224, 2175}, top = 10, left = 317},
+    -- 300 left, 100 right, zoomed out (1 px per point): the page area (1380 px) is narrower than the
+    -- view, so it is centred in it: border max(310, (2175 - 1380) / 2 = 397), page at 404
+    {name = "extra horizontal space, zoomed out", xml = {addHorizontalSpace = "true",
+     addHorizontalSpaceAmountLeft = 300, addHorizontalSpaceAmountRight = 100}, range = {1115, 2175, 1224, 2175},
+     top = 10, left = 404, s = 1},
+    -- unlimited scrolling: one view height / width on each side
+    {name = "unlimited scrolling", xml = {unlimitedScrolling = "true", addVerticalSpace = "true",
+     addVerticalSpaceAmountAbove = 999}, range = {4643, 6290, 1224, 2175}, top = 1234, left = 2192},
+}) do
+    drawingArea(c.xml)
+    I.H.scrollRange = function() return table.unpack(c.range) end
+    local s = c.s or 2
+    d = I.docAt({x = 0, y = 0, width = 2175, height = 1224},
+                {x = c.left + 100 * s, y = c.top + 540 * s + 15 + 50 * s})
+    check(c.name .. ": page 2 point found", d and d.i == 2 and math.abs(d.x - 100) < 1e-9
+          and math.abs(d.y - 50) < 1e-9 and math.abs(d.s - s) < 1e-9,
+          d and (d.i .. " " .. d.x .. " " .. d.y .. " s " .. d.s))
+    d = I.docAt({x = 0, y = 0, width = 2175, height = 1224}, {x = c.left + 10 * s, y = c.top + 15 * s})
+    check(c.name .. ": page 1 point found", d and d.i == 1 and math.abs(d.x - 10) < 1e-9
+          and math.abs(d.y - 15) < 1e-9, d and (d.i .. " " .. d.x .. " " .. d.y))
+end
+os.remove(XOURNALPP_SETTINGS_XML)
+I.H.scrollRange = oldRange
 
 check("arm switches to Select Rectangle", I.arm() == true and W.tool == 6 and I.S().mode == "ARMED" and W.timerAsked == true)
 at(100, 50, true) step()            -- button still down from the click on the window button

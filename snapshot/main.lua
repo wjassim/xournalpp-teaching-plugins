@@ -1,4 +1,4 @@
--- Snapshot region plugin for Xournal++  (v0.11)
+-- Snapshot region plugin for Xournal++  (v0.12)
 -- Author: Wissam Jassim (written with Claude).
 -- Copyright (c) 2026 Wissam Jassim. MIT licence, see LICENSE in the repository root.
 -- SPDX-License-Identifier: MIT
@@ -606,7 +606,8 @@ function H.scrollRange()
     end)
     if not ok or type(uv) ~= "number" or type(uh) ~= "number" then return nil end
     local okP, vp = pcall(function() return ui.scrolled:get_vadjustment():get_page_size() end)
-    return uv, uh, (okP and type(vp) == "number") and vp or nil
+    local okH, hp = pcall(function() return ui.scrolled:get_hadjustment():get_page_size() end)
+    return uv, uh, (okP and type(vp) == "number") and vp or nil, (okH and type(hp) == "number") and hp or nil
 end
 
 -- ------------------------------------------------------------------ layout model (as in autozoom)
@@ -626,28 +627,102 @@ local function buildModel()
     return m
 end
 
--- layout = {s = pixels per page point, uh = scroll width, oy = empty space above the first page}
+-- Extra space around the pages (Edit > Preferences > Drawing Area): "Add additional vertical /
+-- horizontal space" and "Unlimited scrolling" move every page, so they are read from Xournal++'s
+-- settings.xml (saved when the Preferences dialog closes) and added as Layout::layoutPages does
+-- in Xournal++ 1.3.x (src/core/gui/Layout.cpp). Read at most once a second. nil = no file.
+local spaceCache = nil
+local function xoppSettingsXml()
+    local o = rawget(_G, "XOURNALPP_SETTINGS_XML")
+    if type(o) == "string" then return o end
+    local dir
+    pcall(function() dir = bindings().GLib.get_user_config_dir() end)
+    if type(dir) ~= "string" or dir == "" then
+        dir = os.getenv("LOCALAPPDATA") or os.getenv("XDG_CONFIG_HOME")
+              or ((os.getenv("HOME") or ".") .. "/.config")
+    end
+    local sep = package.config:sub(1, 1)
+    return dir .. sep .. "xournalpp" .. sep .. "settings.xml"
+end
+local function drawingSpace()
+    local now = os.time()
+    -- (no cache when a test names the file: it rewrites it within the same second)
+    if spaceCache and spaceCache.at == now and not rawget(_G, "XOURNALPP_SETTINGS_XML") then return spaceCache.v end
+    local v = nil
+    local f = io.open(xoppSettingsXml(), "r")
+    if f then
+        local txt = f:read("a") or ""
+        f:close()
+        local function get(name) return txt:match('<property name="' .. name .. '" value="([^"]*)"') end
+        local function num(name) return math.max(0, tonumber(get(name)) or 0) end
+        v = {unlimited = get("unlimitedScrolling") == "true",
+             vert = get("addVerticalSpace") == "true", horiz = get("addHorizontalSpace") == "true",
+             above = num("addVerticalSpaceAmountAbove"), below = num("addVerticalSpaceAmountBelow"),
+             left = num("addHorizontalSpaceAmountLeft"), right = num("addHorizontalSpaceAmountRight")}
+    end
+    spaceCache = {at = now, v = v}
+    return v
+end
+
+-- layout = {s = pixels per page point, uh = scroll width, oy = empty space above the first page,
+-- by / bx = Xournal++'s own top / left border when extra space is on (0.12 / 0.18)}
 -- When the whole document fits in the view (zoom fit on a short document), the scroll area is the
--- view itself, not the pages, and Xournal++ centres the pages in it (0.10). s then comes from
+-- view itself, not the pages, and Xournal++ centres the pages in it. s then comes from
 -- zoom x DPI / 72 (the DPI is rounded, so it can be a few tenths of a percent off).
 local function readLayout(m)
-    local uv, uh, vp = H.scrollRange()
+    local uv, uh, vp, hp = H.scrollRange()
     if not uv then return nil end
-    local s = (uv - 2 * CFG.PAD - (m.n - 1) * CFG.GAP) / m.total      -- pixels per page point
+    local sp = drawingSpace()
+    -- Extra pixels above / below and left / right of the pages. Xournal++ sizes the scroll area
+    -- with the whole view size (cut to a whole number) on each side for "Unlimited scrolling",
+    -- but places the first page after the view size rounded up: t0 / l0 are those borders.
+    local top, bottom, left, right, t0, l0 = 0, 0, 0, 0, 0, 0
+    if sp and sp.unlimited then
+        if not vp or not hp then return nil end
+        top, bottom, t0 = math.floor(vp), math.floor(vp), math.ceil(vp)
+        left, right, l0 = math.floor(hp), math.floor(hp), math.ceil(hp)
+    else
+        if sp and sp.vert then top, bottom, t0 = sp.above, sp.below, sp.above end
+        if sp and sp.horiz then left, right, l0 = sp.left, sp.right, sp.left end
+    end
+    local gaps = (m.n - 1) * CFG.GAP
+    local vPad = 2 * CFG.PAD + top + bottom
+    local s = (uv - vPad - gaps) / m.total      -- pixels per page point
     local oy = 0
-    if vp and uv <= vp + 0.5 then
+    local fits = vp and uv <= vp + 0.5
+    if fits then
         local ok, est = pcall(function() return app.getZoom() * app.getDisplayDpi() / 72 end)
         if ok and type(est) == "number" and est > 0 then
             s = est
-            oy = math.max(0, math.floor((uv - 2 * CFG.PAD - (m.n - 1) * CFG.GAP - m.total * s) / 2))
+            oy = math.max(0, math.floor((uv - vPad - gaps - m.total * s) / 2))
         end
     end
     if not (s > 0) then return nil end
-    return {s = s, uh = uh, oy = oy}
+    local lay = {s = s, uh = uh, oy = oy}
+    -- With extra space, Xournal++ puts the pages after max(padding, centring border), the border
+    -- being half the room the scroll area has beyond its minimum size (whole pixels).
+    if top + bottom > 0 then
+        local minH = math.floor(vPad + gaps + m.total * s)
+        lay.by = math.max(CFG.PAD + t0, math.floor((math.floor(uv) - minH) / 2))
+    end
+    if left + right > 0 then
+        local wmax = 0
+        for i = 1, m.n do if m.w[i] > wmax then wmax = m.w[i] end end
+        lay.colW = wmax * s
+        local minW = math.floor(2 * CFG.PAD + left + right + lay.colW)
+        lay.bx = math.max(CFG.PAD + l0, math.floor((math.floor(uh) - minW) / 2))
+    end
+    return lay
 end
 
 local function pageTop(m, lay, i)   -- i is 1-based
+    if lay.by then return math.floor(lay.by + (i - 1) * CFG.GAP + m.cum[i] * lay.s) end
     return (lay.oy or 0) + CFG.PAD + (i - 1) * CFG.GAP + m.cum[i] * lay.s
+end
+
+local function pageLeft(m, lay, i)
+    if lay.bx then return math.floor(lay.bx + CFG.GAP / 2 + (lay.colW - m.w[i] * lay.s) / 2) end
+    return (lay.uh - m.w[i] * lay.s) / 2
 end
 
 -- View point of the pointer -> page point {i, x, y}. With `page` given the point is
@@ -667,7 +742,7 @@ local function docAt(sp, pen, page, m)
         end
         i = lo
     end
-    return {i = i, x = (X - (lay.uh - m.w[i] * lay.s) / 2) / lay.s, y = (Y - pageTop(m, lay, i)) / lay.s,
+    return {i = i, x = (X - pageLeft(m, lay, i)) / lay.s, y = (Y - pageTop(m, lay, i)) / lay.s,
             w = m.w[i], h = m.h[i], s = lay.s}
 end
 

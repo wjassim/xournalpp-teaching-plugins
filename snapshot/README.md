@@ -8,7 +8,7 @@ to what I'm writing now.
 
 Copy part of the page and drag it wherever you need it.
 
-Version 0.11. Needs Xournal++ 1.3.8 or newer (stable or nightly). What changed in each version:
+Version 0.12. Needs Xournal++ 1.3.8 or newer (stable or nightly). What changed in each version:
 [CHANGELOG.md](CHANGELOG.md).
 
 ## How to use it

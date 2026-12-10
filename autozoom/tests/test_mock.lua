@@ -3,6 +3,8 @@
 local PLUGIN = PLUGIN_PATH or ((os.getenv("LOCALAPPDATA") or ".") .. [[\xournalpp\plugins\autozoom\main.lua]])
 AUTOZOOM_SETTINGS_FILE = (os.getenv("TEMP") or ".") .. "\\autozoom_mock_settings.txt"
 AUTOZOOM_LOG_FILE = (os.getenv("TEMP") or ".") .. "\\autozoom_test.log"
+XOURNALPP_SETTINGS_XML = (os.getenv("TEMP") or ".") .. "\\autozoom_mock_xournalpp_settings.xml"   -- no file = no extra space
+os.remove(XOURNALPP_SETTINGS_XML)
 os.remove(AUTOZOOM_SETTINGS_FILE)
 local out, fails = {}, 0
 local function check(name, cond, detail)
@@ -21,10 +23,30 @@ local function world(opts)
     function W.wpx(z) return 960 * z * W.K end
     -- pages: their own height; scroll area: never smaller than the view (Xournal++ then centres the
     -- pages in it, W.oy above the first page)
-    function W.content(z) return 2 * W.P + W.n * W.hpx(z) + (W.n - 1) * W.G end
+    -- opts.ex = extra space of Edit > Preferences > Drawing Area, as Xournal++ 1.3.x lays it out
+    -- (Layout.cpp): {t, b} above / below, {l, r} left / right of the pages, or {unlimited = true}
+    -- (one view height above and below, one view width left and right) (0.18)
+    local ex = opts.ex or {}
+    if ex.unlimited then ex = {t = W.vh, b = W.vh, l = W.vw, r = W.vw, unlimited = true} end   -- vh, vw whole
+    W.ex = {t = ex.t or 0, b = ex.b or 0, l = ex.l or 0, r = ex.r or 0, unlimited = ex.unlimited}
+    function W.content(z) return 2 * W.P + W.ex.t + W.ex.b + W.n * W.hpx(z) + (W.n - 1) * W.G end
     function W.uv(z) return math.max(W.vh, W.content(z)) end
     function W.oy(z) return math.max(0, math.floor((W.vh - W.content(z)) / 2)) end
-    function W.uh(z) return math.max(W.vw, W.wpx(z) + 21) end
+    -- top of the first page
+    function W.top(z)
+        if W.ex.t + W.ex.b == 0 then return W.oy(z) + W.P end
+        return math.max(W.P + W.ex.t, math.floor((W.uv(z) - math.floor(W.content(z))) / 2))
+    end
+    function W.uh(z)
+        if W.ex.l + W.ex.r == 0 then return math.max(W.vw, W.wpx(z) + 21) end
+        return math.max(W.vw, math.floor(2 * W.P + W.ex.l + W.ex.r + W.wpx(z)))
+    end
+    -- left edge of the pages
+    function W.left(z)
+        if W.ex.l + W.ex.r == 0 then return (W.uh(z) - W.wpx(z)) / 2 end
+        local minW = math.floor(2 * W.P + W.ex.l + W.ex.r + W.wpx(z))
+        return math.floor(math.max(W.P + W.ex.l, math.floor((W.uh(z) - minW) / 2)) + W.G / 2)
+    end
     function W.clamp()
         W.sx = math.max(0, math.min(W.uh(W.zoom) - W.vw, W.sx))
         W.sy = math.max(0, math.min(W.uv(W.zoom) - W.vh, W.sy))
@@ -32,10 +54,10 @@ local function world(opts)
     -- ground truth: document point under view point (qx, qy)
     function W.docAt(qx, qy)
         local z = W.zoom
-        local Y, X = W.sy + qy - W.oy(z), W.sx + qx
+        local Y, X = W.sy + qy - W.top(z), W.sx + qx
         local pitch = W.hpx(z) + W.G
-        local i = math.max(0, math.min(W.n - 1, math.floor((Y - W.P) / pitch)))
-        return {i = i, v = (Y - W.P - i * pitch) / z, h = (X - (W.uh(z) - W.wpx(z)) / 2) / z}
+        local i = math.max(0, math.min(W.n - 1, math.floor(Y / pitch)))
+        return {i = i, v = (Y - i * pitch) / z, h = (X - W.left(z)) / z}
     end
     app = {}
     function app.getZoom() return W.zoom end
@@ -78,7 +100,19 @@ local function world(opts)
     function canvas:get_window() return gdkwin end
     function scrolled:get_vadjustment() return {get_upper = function() return W.uv(W.zoom) end,
                                                 get_page_size = function() return W.vh end} end
-    function scrolled:get_hadjustment() return {get_upper = function() return W.uh(W.zoom) end} end
+    -- Xournal++'s settings.xml with the Drawing Area settings of this world
+    local xf = io.open(XOURNALPP_SETTINGS_XML, "w")
+    local function prop(k, v) xf:write('  <property name="' .. k .. '" value="' .. tostring(v) .. '"/>\n') end
+    prop("unlimitedScrolling", W.ex.unlimited and "true" or "false")
+    prop("addVerticalSpace", (not W.ex.unlimited and W.ex.t + W.ex.b > 0) and "true" or "false")
+    prop("addVerticalSpaceAmountAbove", W.ex.unlimited and 150 or W.ex.t)
+    prop("addVerticalSpaceAmountBelow", W.ex.unlimited and 150 or W.ex.b)
+    prop("addHorizontalSpace", (not W.ex.unlimited and W.ex.l + W.ex.r > 0) and "true" or "false")
+    prop("addHorizontalSpaceAmountRight", W.ex.unlimited and 150 or W.ex.r)
+    prop("addHorizontalSpaceAmountLeft", W.ex.unlimited and 150 or W.ex.l)
+    xf:close()
+    function scrolled:get_hadjustment() return {get_upper = function() return W.uh(W.zoom) end,
+                                                get_page_size = function() return W.vw end} end
     -- W.menu = a menu is open (it holds the grab); W.over = a floating window under the pointer
     local topGdk = {}
     function topGdk:get_effective_toplevel() return topGdk end
@@ -138,8 +172,8 @@ end
 local function userZoom(z)
     local d = W.docAt(W.vw / 2, W.vh / 2)
     W.zoom = z
-    W.sy = W.P + d.i * (W.hpx(z) + W.G) + d.v * z - W.vh / 2
-    W.sx = (W.uh(z) - W.wpx(z)) / 2 + d.h * z - W.vw / 2
+    W.sy = W.top(z) + d.i * (W.hpx(z) + W.G) + d.v * z - W.vh / 2
+    W.sx = W.left(z) + d.h * z - W.vw / 2
     W.clamp()
 end
 local jit = 0
@@ -411,6 +445,35 @@ check("page fits in the view: zoomed in", near(W.zoom / z0, 1.6, 1e-9), W.zoom /
 check("page fits in the view: pen spot kept within 2 px", sameDoc(d0, d1, W.zoom, 2.0), docDiff(d0, d1, W.zoom))
 pump(7000, frozen())
 check("page fits in the view: exact return", W.zoom == z0 and near(W.sy, sy0) and near(W.sx, sx0))
+
+-- 16c. extra space around the pages (Edit > Preferences > Drawing Area: "Add additional vertical /
+-- horizontal space", "Unlimited scrolling"): every page moves, the pen spot must still hold (0.18)
+for _, c in ipairs({
+    {name = "extra vertical space 150 / 150", ex = {t = 150, b = 150}},
+    {name = "extra vertical space 400 / 0", ex = {t = 400, b = 0}},
+    {name = "extra horizontal space 300 / 100", ex = {l = 300, r = 100}},
+    {name = "extra space on all sides", ex = {t = 150, b = 250, l = 150, r = 150}},
+    {name = "unlimited scrolling", ex = {unlimited = true}},
+    -- pen high enough that the zoomed view can still scroll to it, and near the page top as in 16b:
+    -- while the page fits, the scale comes from the rounded DPI (error grows down the page)
+    {name = "one page fits, extra vertical space", ex = {t = 150, b = 150}, n = 1, zoom = 0.8, sy = 0,
+     px = 1087, py = 300},
+}) do
+    world({ex = c.ex, n = c.n, zoom = c.zoom, sy = c.sy})
+    W.sx = W.left(W.zoom) - 200 W.clamp()          -- the page in view, not the empty space beside it
+    autozoomToggle()
+    local px, py = c.px or 900, c.py or 500
+    z0, sx0, sy0 = W.zoom, W.sx, W.sy
+    d0 = W.docAt(px, py)
+    pump(3000, hoverAt(px, py))
+    d1 = W.docAt(px, py)
+    check(c.name .. ": zoomed in", near(W.zoom / z0, 1.6, 1e-9), W.zoom / z0)
+    check(c.name .. ": pen spot kept within 2 px", sameDoc(d0, d1, W.zoom, 2.0), docDiff(d0, d1, W.zoom))
+    pump(7000, frozen())
+    check(c.name .. ": exact return", W.zoom == z0 and near(W.sy, sy0, 0.5) and near(W.sx, sx0, 0.5),
+          string.format("zoom %.4f/%.4f dx %.2f dy %.2f", W.zoom, z0, W.sx - sx0, W.sy - sy0))
+end
+os.remove(XOURNALPP_SETTINGS_XML)
 
 -- 17. follow: writing outside the still zone, the view glides after it with the tip up
 world() autozoomToggle()

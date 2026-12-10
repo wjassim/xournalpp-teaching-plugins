@@ -1,5 +1,12 @@
 # autozoom changelog
 
+## 0.18 (2026-12-10)
+- **Extra space around the pages:** with "Add additional vertical space", "Add additional horizontal space"
+  or "Unlimited scrolling" ticked (Edit > Preferences > Drawing Area), the plugin worked out the page
+  positions as if there were no extra space, so the spot under the pen jumped when it zoomed in, and the view came back to the wrong place when it zoomed out. It now reads these settings from Xournal++'s
+  `settings.xml` and places the pages the way Xournal++ 1.3.x does. A change in Preferences counts as soon
+  as you press OK. Thanks to the people who reported it on the Xournal++ forum (discussion #7957).
+
 ## 0.17 (2026-11-24)
 - **Pause now stops everything:** while paused there is no zoom in, no zoom out, no edge slide and no
   follow glide, so the view stays exactly where it is. Before, the edge slide and the follow glide kept
